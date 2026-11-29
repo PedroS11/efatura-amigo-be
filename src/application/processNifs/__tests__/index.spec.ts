@@ -18,7 +18,7 @@ vi.mock("../service");
 vi.mock("../../../infrastructure/utils/logger");
 vi.mock("../../../infrastructure/telegramBot");
 
-describe.skip("handler", () => {
+describe("handler", () => {
   let getCreditsMock: MockInstance<typeof getCredits>;
   let processNifWithNifPtMock: MockInstance<typeof processNifWithNifPt>;
   let processNifWithSicaeMock: MockInstance<typeof processNifWithSicae>;
