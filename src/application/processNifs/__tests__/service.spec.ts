@@ -5,6 +5,7 @@ import { searchNifPtCompany } from "../../../infrastructure/nif-pt";
 import { getSearchNifPtResponseFixture } from "../../../infrastructure/nif-pt/__tests__/__fixtures__/searchNifPtResponse";
 import type { SearchNifPtCompanyResponse } from "../../../infrastructure/nif-pt/types";
 import { searchSicaeCompany } from "../../../infrastructure/sicae";
+import { sendMessage } from "../../../infrastructure/telegramBot";
 import { logError, logMessage } from "../../../infrastructure/utils/logger";
 import { processNifWithNifPt, processNifWithSicae } from "../service";
 
@@ -12,17 +13,20 @@ vi.mock("../../../infrastructure/companiesTable");
 vi.mock("../../../infrastructure/nif-pt");
 vi.mock("../../../infrastructure/utils/logger");
 vi.mock("../../../infrastructure/sicae");
+vi.mock("../../../infrastructure/telegramBot");
 
 describe("service", () => {
   const nif = 1234556789;
   let logMessageMock: MockInstance<typeof logMessage>;
   let logErrorMock: MockInstance<typeof logError>;
   let updateCompanyMock: MockInstance<typeof updateCompany>;
+  let sendMessageMock: MockInstance<typeof sendMessage>;
 
   beforeEach(() => {
     logMessageMock = vi.mocked(logMessage);
     logErrorMock = vi.mocked(logError);
     updateCompanyMock = vi.mocked(updateCompany);
+    sendMessageMock = vi.mocked(sendMessage);
 
     vi.useFakeTimers({
       now: 1786835051652
@@ -178,6 +182,26 @@ describe("service", () => {
         nif: 1234556789
       });
     });
+
+    it("should log error, send telegram message and return false if an error occurred", async () => {
+      const error = new Error("An error occurred");
+
+      const company = getSearchNifPtResponseFixture().records!["515198374"];
+      company.cae = "11111";
+
+      searchNifMock.mockRejectedValue(error);
+      const response = await processNifWithNifPt(nif);
+
+      expect(response).toBeFalsy();
+      expect(logErrorMock).toHaveBeenNthCalledWith(
+        1,
+        "Error thrown processing nif 1234556789 with NIF.pt, error: An error occurred"
+      );
+      expect(sendMessageMock).toHaveBeenNthCalledWith(
+        1,
+        "Error thrown processing nif 1234556789 with NIF.pt, error: An error occurred"
+      );
+    });
   });
 
   describe("processNifWithSicae", () => {
@@ -252,6 +276,26 @@ describe("service", () => {
         nif: 1234556789,
         updatedAt: 1786835051652
       });
+    });
+
+    it("should log an error, send a telegram message and return false if an error occurred", async () => {
+      const error = new Error("An error occurred");
+
+      searchSicaeCompanyMock.mockRejectedValue(error);
+
+      const response = await processNifWithSicae(nif);
+
+      expect(response).toBeFalsy();
+      expect(searchSicaeCompanyMock).toHaveBeenNthCalledWith(1, nif);
+      expect(logErrorMock).toHaveBeenNthCalledWith(
+        1,
+        "Error processing NIF with SICAE: 1234556789",
+        "An error occurred"
+      );
+      expect(sendMessageMock).toHaveBeenNthCalledWith(
+        1,
+        "Error processing NIF 1234556789 with SICAE: An error occurred"
+      );
     });
   });
 });

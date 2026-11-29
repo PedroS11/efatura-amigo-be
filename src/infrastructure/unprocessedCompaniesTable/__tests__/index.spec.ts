@@ -5,23 +5,27 @@ import type { MockInstance } from "vitest";
 import { batchWrite } from "../../utils/aws/dynamo/batchWrite";
 import { describeTable } from "../../utils/aws/dynamo/describeTable";
 import { putItem } from "../../utils/aws/dynamo/putItem";
+import { updateItem } from "../../utils/aws/dynamo/updateItem";
 import { getDynamoInstance } from "../../utils/aws/dynamo/utils";
 import {
   addCompanyToProcess,
   deleteBatch,
   getUnprocessedCompanies,
-  getUnprocessedCompaniesTableMetadata
+  getUnprocessedCompaniesTableMetadata,
+  incrementRetryCount
 } from "../index";
 import type { UnprocessedCompany } from "../types";
 
 vi.mock("../../utils/aws/dynamo/utils");
 vi.mock("../../utils/aws/dynamo/putItem");
+vi.mock("../../utils/aws/dynamo/updateItem");
 vi.mock("../../utils/aws/dynamo/batchWrite");
 vi.mock("../../utils/aws/dynamo/describeTable");
 
 describe("unprocessedCompaniesTable", () => {
   let sendMock: MockInstance;
   let putItemMock: MockInstance;
+  let updateItemMock: MockInstance;
   let batchWriteMock: MockInstance;
   let describeTableMock: MockInstance;
 
@@ -33,6 +37,7 @@ describe("unprocessedCompaniesTable", () => {
     } as unknown as DynamoDBDocumentClient);
 
     putItemMock = vi.mocked(putItem);
+    updateItemMock = vi.mocked(updateItem);
     batchWriteMock = vi.mocked(batchWrite);
     describeTableMock = vi.mocked(describeTable);
 
@@ -44,7 +49,7 @@ describe("unprocessedCompaniesTable", () => {
   afterEach(vi.resetAllMocks);
 
   describe("getUnprocessedCompanies", () => {
-    it("should return an array of unprocessedCompanies", async () => {
+    it("should return an array of unprocessedCompanies with retry count <= 1", async () => {
       sendMock
         .mockResolvedValueOnce({
           Items: [
@@ -80,7 +85,12 @@ describe("unprocessedCompaniesTable", () => {
       expect(sendMock.mock.calls[0][0].input).toEqual({
         ExclusiveStartKey: undefined,
         Limit: 2,
-        TableName: "__UNPROCESSED_COMPANIES_TABLE__"
+        TableName: "__UNPROCESSED_COMPANIES_TABLE__",
+        ExpressionAttributeValues: {
+          ":maxRetries": 1
+        },
+        FilterExpression:
+          "(attribute_not_exists(sicaeRetryCount) OR sicaeRetryCount < :maxRetries) OR (attribute_not_exists(nifPtRetryCount) OR nifPtRetryCount < :maxRetries)"
       });
     });
 
@@ -107,7 +117,12 @@ describe("unprocessedCompaniesTable", () => {
       expect(sendMock.mock.calls[0][0].input).toEqual({
         ExclusiveStartKey: undefined,
         Limit: 1,
-        TableName: "__UNPROCESSED_COMPANIES_TABLE__"
+        TableName: "__UNPROCESSED_COMPANIES_TABLE__",
+        ExpressionAttributeValues: {
+          ":maxRetries": 1
+        },
+        FilterExpression:
+          "(attribute_not_exists(sicaeRetryCount) OR sicaeRetryCount < :maxRetries) OR (attribute_not_exists(nifPtRetryCount) OR nifPtRetryCount < :maxRetries)"
       });
     });
   });
@@ -134,7 +149,9 @@ describe("unprocessedCompaniesTable", () => {
 
       expect(putItemMock).toHaveBeenCalledWith("__UNPROCESSED_COMPANIES_TABLE__", {
         nif: 123456789,
-        timestamp: 949410000000
+        timestamp: 949410000000,
+        nifPtRetryCount: 0,
+        sicaeRetryCount: 0
       });
     });
   });
@@ -152,6 +169,46 @@ describe("unprocessedCompaniesTable", () => {
 
       expect(result).toEqual(metadata);
       expect(describeTableMock).toHaveBeenCalledWith("__UNPROCESSED_COMPANIES_TABLE__");
+    });
+  });
+
+  describe("incrementRetryCount", () => {
+    it("should increment by one the sicaeRetryCount property", async () => {
+      await incrementRetryCount(123456789, "sicaeRetryCount");
+
+      expect(updateItemMock).toHaveBeenNthCalledWith(1, {
+        ExpressionAttributeNames: {
+          "#retryColumn": "sicaeRetryCount"
+        },
+        ExpressionAttributeValues: {
+          ":inc": 1,
+          ":zero": 0
+        },
+        Key: {
+          nif: 123456789
+        },
+        TableName: "__UNPROCESSED_COMPANIES_TABLE__",
+        UpdateExpression: "SET #retryColumn = if_not_exists(#retryColumn, :zero) + :inc"
+      });
+    });
+
+    it("should increment by one the nifPtRetryCount property", async () => {
+      await incrementRetryCount(123456789, "nifPtRetryCount");
+
+      expect(updateItemMock).toHaveBeenNthCalledWith(1, {
+        ExpressionAttributeNames: {
+          "#retryColumn": "nifPtRetryCount"
+        },
+        ExpressionAttributeValues: {
+          ":inc": 1,
+          ":zero": 0
+        },
+        Key: {
+          nif: 123456789
+        },
+        TableName: "__UNPROCESSED_COMPANIES_TABLE__",
+        UpdateExpression: "SET #retryColumn = if_not_exists(#retryColumn, :zero) + :inc"
+      });
     });
   });
 });

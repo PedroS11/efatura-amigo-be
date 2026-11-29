@@ -1,9 +1,11 @@
 import type { MockInstance } from "vitest";
 import { getCredits } from "../../../infrastructure/nif-pt";
 import type { Credit } from "../../../infrastructure/nif-pt/types";
-import { sendMessage } from "../../../infrastructure/telegramBot";
-import { deleteBatch, getUnprocessedCompanies } from "../../../infrastructure/unprocessedCompaniesTable";
-import type { UnprocessedCompany } from "../../../infrastructure/unprocessedCompaniesTable/types";
+import {
+  deleteBatch,
+  getUnprocessedCompanies,
+  incrementRetryCount
+} from "../../../infrastructure/unprocessedCompaniesTable";
 import { logMessage } from "../../../infrastructure/utils/logger";
 import { handler } from "../index";
 import { processNifWithNifPt, processNifWithSicae } from "../service";
@@ -13,7 +15,6 @@ vi.mock("../../../infrastructure/unprocessedCompaniesTable");
 vi.mock("../../../infrastructure/companiesTable");
 vi.mock("../service");
 vi.mock("../../../infrastructure/utils/logger");
-vi.mock("../../../infrastructure/telegramBot");
 
 describe("handler", () => {
   let getCreditsMock: MockInstance<typeof getCredits>;
@@ -21,8 +22,8 @@ describe("handler", () => {
   let processNifWithSicaeMock: MockInstance<typeof processNifWithSicae>;
   let getUnprocessedCompaniesMock: MockInstance<typeof getUnprocessedCompanies>;
   let deleteBatchMock: MockInstance<typeof deleteBatch>;
+  let incrementRetryCountMock: MockInstance<typeof incrementRetryCount>;
   let logMessageMock: MockInstance<typeof logMessage>;
-  let sendMessageMock: MockInstance<typeof sendMessage>;
 
   beforeEach(() => {
     getCreditsMock = vi.mocked(getCredits);
@@ -30,20 +31,13 @@ describe("handler", () => {
     processNifWithSicaeMock = vi.mocked(processNifWithSicae).mockResolvedValue(false);
     getUnprocessedCompaniesMock = vi.mocked(getUnprocessedCompanies);
     deleteBatchMock = vi.mocked(deleteBatch);
+    incrementRetryCountMock = vi.mocked(incrementRetryCount);
     logMessageMock = vi.mocked(logMessage);
-    sendMessageMock = vi.mocked(sendMessage);
   });
 
   afterEach(vi.resetAllMocks);
 
   it("should return if no nifs to process", async () => {
-    getCreditsMock.mockResolvedValue({
-      month: 963,
-      day: 96,
-      hour: 6,
-      minute: 1,
-      paid: 0
-    } as Credit);
     getUnprocessedCompaniesMock.mockResolvedValue([]);
 
     const response = await handler();
@@ -53,15 +47,27 @@ describe("handler", () => {
     expect(getUnprocessedCompaniesMock).toHaveBeenCalledWith(5);
     expect(processNifWithSicaeMock).not.toHaveBeenCalled();
     expect(processNifWithNifPtMock).not.toHaveBeenCalled();
+    expect(deleteBatchMock).not.toHaveBeenCalled();
+    expect(incrementRetryCountMock).not.toHaveBeenCalled();
   });
 
   it("should remove nif from unprocessedCompanies if sicae proccessed it", async () => {
     getUnprocessedCompaniesMock.mockResolvedValue([
       {
         nif: 123456789,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 0
       }
-    ] as UnprocessedCompany[]);
+    ]);
+
+    getCreditsMock.mockResolvedValue({
+      month: 963,
+      day: 96,
+      hour: 6,
+      minute: 0,
+      paid: 0
+    } as Credit);
 
     processNifWithSicaeMock.mockResolvedValue(true);
 
@@ -69,15 +75,20 @@ describe("handler", () => {
 
     expect(processNifWithSicaeMock).toHaveBeenNthCalledWith(1, 123456789);
     expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [123456789]);
+    expect(incrementRetryCountMock).not.toHaveBeenCalled();
   });
 
   it("should return if no credits left", async () => {
     getUnprocessedCompaniesMock.mockResolvedValue([
       {
         nif: 123456789,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        nifPtRetryCount: 0,
+        sicaeRetryCount: 0
       }
-    ] as UnprocessedCompany[]);
+    ]);
+
+    processNifWithSicaeMock.mockResolvedValue(true);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -103,9 +114,13 @@ describe("handler", () => {
     getUnprocessedCompaniesMock.mockResolvedValue([
       {
         nif: 123456789,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 0
       }
-    ] as UnprocessedCompany[]);
+    ]);
+
+    processNifWithSicaeMock.mockResolvedValue(false);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -121,43 +136,7 @@ describe("handler", () => {
 
     expect(response).toEqual(undefined);
     expect(processNifWithNifPtMock).toHaveBeenCalledWith(123456789);
-    expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [123456789]);
-  });
-
-  it("should handle an unprocessed nif with nif.pt if sicae threw", async () => {
-    getUnprocessedCompaniesMock.mockResolvedValue([
-      {
-        nif: 123456789,
-        timestamp: 1769720041556
-      }
-    ] as UnprocessedCompany[]);
-
-    const error = new Error("An error occurred.");
-
-    processNifWithSicaeMock.mockRejectedValue(error);
-
-    getCreditsMock.mockResolvedValue({
-      month: 963,
-      day: 96,
-      hour: 6,
-      minute: 1,
-      paid: 0
-    } as Credit);
-
-    processNifWithNifPtMock.mockResolvedValue(true);
-
-    const response = await handler();
-
-    expect(response).toEqual(undefined);
-    expect(logMessageMock).toHaveBeenNthCalledWith(
-      1,
-      "Error thrown processing nif 123456789 with SICAE, error: An error occurred., retrying with NIF.pt"
-    );
-    expect(sendMessageMock).toHaveBeenNthCalledWith(
-      1,
-      "Error thrown processing nif 123456789 with SICAE, error: An error occurred., retrying with NIF.pt"
-    );
-    expect(processNifWithNifPtMock).toHaveBeenCalledWith(123456789);
+    expect(incrementRetryCountMock).toHaveBeenNthCalledWith(1, 123456789, "sicaeRetryCount");
     expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [123456789]);
   });
 
@@ -165,17 +144,25 @@ describe("handler", () => {
     getUnprocessedCompaniesMock.mockResolvedValue([
       {
         nif: 123456789,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 0
       },
       {
         nif: 987654321,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 0
       },
       {
         nif: 987659999,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 0
       }
-    ] as UnprocessedCompany[]);
+    ]);
+
+    processNifWithSicaeMock.mockResolvedValue(false);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -195,17 +182,17 @@ describe("handler", () => {
     expect(deleteBatchMock).toHaveBeenCalledWith([123456789, 987654321]);
   });
 
-  it("should not remove nifs that failed the processing", async () => {
+  it("should increase retry count for nifs that failed the processing", async () => {
     getUnprocessedCompaniesMock.mockResolvedValue([
       {
         nif: 123456789,
-        timestamp: 1769720041556
-      },
-      {
-        nif: 987654321,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 0
       }
-    ] as UnprocessedCompany[]);
+    ]);
+
+    processNifWithSicaeMock.mockResolvedValue(false);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -220,23 +207,30 @@ describe("handler", () => {
     const response = await handler();
 
     expect(response).toEqual(undefined);
+    expect(processNifWithSicaeMock).toHaveBeenNthCalledWith(1, 123456789);
     expect(processNifWithNifPtMock).toHaveBeenNthCalledWith(1, 123456789);
-    expect(processNifWithNifPtMock).toHaveBeenNthCalledWith(2, 987654321);
     expect(deleteBatchMock).not.toHaveBeenCalled();
-    expect(sendMessageMock).toHaveBeenCalledWith("Failed to process nif 123456789 with NIF.pt");
+    expect(incrementRetryCountMock).toHaveBeenNthCalledWith(1, 123456789, "sicaeRetryCount");
+    expect(incrementRetryCountMock).toHaveBeenNthCalledWith(2, 123456789, "nifPtRetryCount");
   });
 
-  it("should not remove nifs that throw an error while processing", async () => {
+  it("should ignore nifs there have a retry count over maximum retries", async () => {
     getUnprocessedCompaniesMock.mockResolvedValue([
       {
         nif: 123456789,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 2,
+        nifPtRetryCount: 0
       },
       {
         nif: 987654321,
-        timestamp: 1769720041556
+        timestamp: 1769720041556,
+        sicaeRetryCount: 0,
+        nifPtRetryCount: 2
       }
-    ] as UnprocessedCompany[]);
+    ]);
+
+    processNifWithSicaeMock.mockResolvedValue(true);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -246,16 +240,18 @@ describe("handler", () => {
       paid: 0
     } as Credit);
 
-    processNifWithNifPtMock.mockRejectedValue(new Error("An error occurred."));
+    processNifWithNifPtMock.mockResolvedValue(true);
 
     const response = await handler();
 
     expect(response).toEqual(undefined);
+    expect(processNifWithSicaeMock).toHaveBeenCalledOnce();
+    expect(processNifWithSicaeMock).toHaveBeenNthCalledWith(1, 987654321);
+
+    expect(processNifWithNifPtMock).toHaveBeenCalledOnce();
     expect(processNifWithNifPtMock).toHaveBeenNthCalledWith(1, 123456789);
-    expect(processNifWithNifPtMock).toHaveBeenNthCalledWith(2, 987654321);
-    expect(deleteBatchMock).not.toHaveBeenCalled();
-    expect(sendMessageMock).toHaveBeenCalledWith(
-      "Error thrown processing nif 123456789 with NIF.pt, error: An error occurred."
-    );
+    expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [987654321, 123456789]);
+
+    expect(incrementRetryCountMock).not.toHaveBeenCalled();
   });
 });
