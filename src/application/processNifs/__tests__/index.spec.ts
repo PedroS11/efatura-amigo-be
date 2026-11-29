@@ -1,7 +1,6 @@
 import type { MockInstance } from "vitest";
 import { getCredits } from "../../../infrastructure/nif-pt";
 import type { Credit } from "../../../infrastructure/nif-pt/types";
-import { sendMessage } from "../../../infrastructure/telegramBot";
 import {
   deleteBatch,
   getUnprocessedCompanies,
@@ -16,7 +15,6 @@ vi.mock("../../../infrastructure/unprocessedCompaniesTable");
 vi.mock("../../../infrastructure/companiesTable");
 vi.mock("../service");
 vi.mock("../../../infrastructure/utils/logger");
-vi.mock("../../../infrastructure/telegramBot");
 
 describe("handler", () => {
   let getCreditsMock: MockInstance<typeof getCredits>;
@@ -26,7 +24,6 @@ describe("handler", () => {
   let deleteBatchMock: MockInstance<typeof deleteBatch>;
   let incrementRetryCountMock: MockInstance<typeof incrementRetryCount>;
   let logMessageMock: MockInstance<typeof logMessage>;
-  let sendMessageMock: MockInstance<typeof sendMessage>;
 
   beforeEach(() => {
     getCreditsMock = vi.mocked(getCredits);
@@ -36,7 +33,6 @@ describe("handler", () => {
     deleteBatchMock = vi.mocked(deleteBatch);
     incrementRetryCountMock = vi.mocked(incrementRetryCount);
     logMessageMock = vi.mocked(logMessage);
-    sendMessageMock = vi.mocked(sendMessage);
   });
 
   afterEach(vi.resetAllMocks);
