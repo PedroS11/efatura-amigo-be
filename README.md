@@ -16,7 +16,8 @@ The stack has a public and a private API to serve the data that is processed eve
     - If the NIF is not found, it is added to the database for later processing
 
 - **Scheduled processing (cron Lambda)**
-    - Runs every minute and calls NIF.pt to retrieve the company’s CAE
+    - Runs every minute and calls SICAE to retrieve the company’s CAE
+    - If not company or cae-category mapped found, it calls NIF.pt to retrieve the company’s CAE
     - Maps the CAE to the corresponding e-Fatura category
     - Due to NIF.pt’s free usage limits, only one NIF can be processed per minute
     - Saves the processed company into Companies dynamo and Algolia index

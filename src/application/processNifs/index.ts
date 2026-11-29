@@ -1,7 +1,15 @@
 import { getCredits } from "../../infrastructure/nif-pt";
 import { sendMessage } from "../../infrastructure/telegramBot";
-import { deleteBatch, getUnprocessedCompanies } from "../../infrastructure/unprocessedCompaniesTable";
-import { MAX_UNPROCESSED_COMPANIES } from "../../infrastructure/unprocessedCompaniesTable/types";
+import {
+  deleteBatch,
+  getUnprocessedCompanies,
+  incrementRetryCount,
+  MAX_RETRIES
+} from "../../infrastructure/unprocessedCompaniesTable";
+import {
+  MAX_UNPROCESSED_COMPANIES,
+  type UnprocessedCompany
+} from "../../infrastructure/unprocessedCompaniesTable/types";
 import { MAX_ITEMS_PER_BATCH } from "../../infrastructure/utils/aws/dynamo/utils";
 import { logMessage } from "../../infrastructure/utils/logger";
 import { processNifWithNifPt, processNifWithSicae } from "./service";
@@ -13,22 +21,42 @@ export const handler = async (): Promise<void> => {
     return;
   }
 
-  const nifsToDelete: number[] = [];
-  let nifsToRetry: number[] = [];
+  let { unprocessedSicaeRows, unprocessedNifPtRows } = rows.reduce(
+    (acum, row) => {
+      if (row.sicaeRetryCount <= MAX_RETRIES) {
+        acum.unprocessedSicaeRows.push(row);
+      }
+      if (row.nifPtRetryCount <= MAX_RETRIES) {
+        acum.unprocessedNifPtRows.push(row);
+      }
+      return acum;
+    },
+    {
+      unprocessedSicaeRows: [],
+      unprocessedNifPtRows: []
+    } as {
+      unprocessedSicaeRows: UnprocessedCompany[];
+      unprocessedNifPtRows: UnprocessedCompany[];
+    }
+  );
 
-  for (const { nif } of rows) {
+  const nifsToDelete: number[] = [];
+
+  for (const row of unprocessedSicaeRows) {
+    const { nif } = row;
     try {
       const processed = await processNifWithSicae(nif);
       if (processed) {
         nifsToDelete.push(nif);
       } else {
-        nifsToRetry.push(nif);
+        unprocessedNifPtRows.push(row);
+        await incrementRetryCount(nif, "sicaeRetryCount");
       }
     } catch (error) {
       logMessage(
         `Error thrown processing nif ${nif} with SICAE, error: ${(error as Error).message}, retrying with NIF.pt`
       );
-      nifsToRetry.push(nif);
+      unprocessedNifPtRows.push(row);
 
       await sendMessage(
         `Error thrown processing nif ${nif} with SICAE, error: ${(error as Error).message}, retrying with NIF.pt`
@@ -36,28 +64,23 @@ export const handler = async (): Promise<void> => {
     }
   }
 
-  if (nifsToRetry.length > 0) {
+  if (unprocessedNifPtRows.length > 0) {
     const credits = await getCredits();
+
     if (credits.minute === 0 || credits.hour === 0 || credits.day === 0 || credits.month === 0) {
       logMessage("Nif.pt minute limits exceeded", credits);
     } else {
       // I can only search on NIF.pt the amount of available credits
-      if (nifsToRetry.length > credits.minute) {
-        nifsToRetry = nifsToRetry.slice(0, credits.minute);
+      if (unprocessedNifPtRows.length > credits.minute) {
+        unprocessedNifPtRows = unprocessedNifPtRows.slice(0, credits.minute);
       }
 
-      for (const nif of nifsToRetry) {
-        try {
-          const wasProcessed = await processNifWithNifPt(nif);
-          if (wasProcessed) {
-            nifsToDelete.push(nif);
-          } else {
-            logMessage(`Failed to process nif ${nif} with NIF.pt`);
-            await sendMessage(`Failed to process nif ${nif} with NIF.pt`);
-          }
-        } catch (error) {
-          logMessage(`Error thrown processing nif ${nif} with NIF.pt, error: ${(error as Error).message}`);
-          await sendMessage(`Error thrown processing nif ${nif} with NIF.pt, error: ${(error as Error).message}`);
+      for (const { nif } of unprocessedNifPtRows) {
+        const wasProcessed = await processNifWithNifPt(nif);
+        if (wasProcessed) {
+          nifsToDelete.push(nif);
+        } else {
+          await incrementRetryCount(nif, "nifPtRetryCount");
         }
       }
     }
