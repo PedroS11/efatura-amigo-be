@@ -1,5 +1,6 @@
 import { scanTable } from "../../infrastructure/companiesTable";
 import type { Company } from "../../infrastructure/companiesTable/types";
+import { addCompanyToProcess } from "../../infrastructure/unprocessedCompaniesTable";
 import type { DynamoDBFilter } from "../../infrastructure/utils/aws/dynamo/utils";
 
 export const handler = async (): Promise<void> => {
@@ -18,9 +19,9 @@ export const handler = async (): Promise<void> => {
   const affectedCompanies: Company[] = await scanTable(filters);
   console.log("count", affectedCompanies.length);
 
-  // for (const company of affectedCompanies) {
-  //   console.log(company);
-  //   await addCompanyToProcess(company.nif);
-  //   // await saveCompanyInAlgolia(company);
-  // }
+  for (const company of affectedCompanies) {
+    console.log(company);
+    await addCompanyToProcess(company.nif);
+    // await saveCompanyInAlgolia(company);
+  }
 };
