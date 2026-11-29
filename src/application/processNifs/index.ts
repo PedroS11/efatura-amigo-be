@@ -1,5 +1,4 @@
 import { getCredits } from "../../infrastructure/nif-pt";
-import { sendMessage } from "../../infrastructure/telegramBot";
 import {
   deleteBatch,
   getUnprocessedCompanies,
@@ -44,23 +43,12 @@ export const handler = async (): Promise<void> => {
 
   for (const row of unprocessedSicaeRows) {
     const { nif } = row;
-    try {
-      const processed = await processNifWithSicae(nif);
-      if (processed) {
-        nifsToDelete.push(nif);
-      } else {
-        unprocessedNifPtRows.push(row);
-        await incrementRetryCount(nif, "sicaeRetryCount");
-      }
-    } catch (error) {
-      logMessage(
-        `Error thrown processing nif ${nif} with SICAE, error: ${(error as Error).message}, retrying with NIF.pt`
-      );
+    const processed = await processNifWithSicae(nif);
+    if (processed) {
+      nifsToDelete.push(nif);
+    } else {
       unprocessedNifPtRows.push(row);
-
-      await sendMessage(
-        `Error thrown processing nif ${nif} with SICAE, error: ${(error as Error).message}, retrying with NIF.pt`
-      );
+      await incrementRetryCount(nif, "sicaeRetryCount");
     }
   }
 

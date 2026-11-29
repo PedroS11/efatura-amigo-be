@@ -92,6 +92,8 @@ describe("handler", () => {
       }
     ]);
 
+    processNifWithSicaeMock.mockResolvedValue(true);
+
     getCreditsMock.mockResolvedValue({
       month: 963,
       day: 96,
@@ -122,36 +124,7 @@ describe("handler", () => {
       }
     ]);
 
-    getCreditsMock.mockResolvedValue({
-      month: 963,
-      day: 96,
-      hour: 6,
-      minute: 1,
-      paid: 0
-    } as Credit);
-
-    processNifWithNifPtMock.mockResolvedValue(true);
-
-    const response = await handler();
-
-    expect(response).toEqual(undefined);
-    expect(processNifWithNifPtMock).toHaveBeenCalledWith(123456789);
-    expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [123456789]);
-  });
-
-  it("should handle an unprocessed nif with nif.pt if sicae threw", async () => {
-    getUnprocessedCompaniesMock.mockResolvedValue([
-      {
-        nif: 123456789,
-        timestamp: 1769720041556,
-        sicaeRetryCount: 0,
-        nifPtRetryCount: 0
-      }
-    ]);
-
-    const error = new Error("An error occurred.");
-
-    processNifWithSicaeMock.mockRejectedValue(error);
+    processNifWithSicaeMock.mockResolvedValue(false);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -166,15 +139,8 @@ describe("handler", () => {
     const response = await handler();
 
     expect(response).toEqual(undefined);
-    expect(logMessageMock).toHaveBeenNthCalledWith(
-      1,
-      "Error thrown processing nif 123456789 with SICAE, error: An error occurred., retrying with NIF.pt"
-    );
-    expect(sendMessageMock).toHaveBeenNthCalledWith(
-      1,
-      "Error thrown processing nif 123456789 with SICAE, error: An error occurred., retrying with NIF.pt"
-    );
     expect(processNifWithNifPtMock).toHaveBeenCalledWith(123456789);
+    expect(incrementRetryCountMock).toHaveBeenNthCalledWith(1, 123456789, "sicaeRetryCount");
     expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [123456789]);
   });
 
@@ -199,6 +165,8 @@ describe("handler", () => {
         nifPtRetryCount: 0
       }
     ]);
+
+    processNifWithSicaeMock.mockResolvedValue(false);
 
     getCreditsMock.mockResolvedValue({
       month: 963,
@@ -284,7 +252,7 @@ describe("handler", () => {
     expect(processNifWithSicaeMock).toHaveBeenCalledOnce();
     expect(processNifWithSicaeMock).toHaveBeenNthCalledWith(1, 987654321);
 
-    expect(processNifWithNifPtMock).toHaveBeenCalledOnce;
+    expect(processNifWithNifPtMock).toHaveBeenCalledOnce();
     expect(processNifWithNifPtMock).toHaveBeenNthCalledWith(1, 123456789);
     expect(deleteBatchMock).toHaveBeenNthCalledWith(1, [987654321, 123456789]);
 
