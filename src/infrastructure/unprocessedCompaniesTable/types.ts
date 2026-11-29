@@ -7,4 +7,4 @@ export interface UnprocessedCompany {
 
 export type RetryCountColumn = "sicaeRetryCount" | "nifPtRetryCount";
 
-export const MAX_UNPROCESSED_COMPANIES = 5;
+export const MAX_UNPROCESSED_COMPANIES = 30;

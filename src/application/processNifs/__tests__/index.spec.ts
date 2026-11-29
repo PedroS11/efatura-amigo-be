@@ -44,7 +44,7 @@ describe("handler", () => {
 
     expect(response).toEqual(undefined);
     expect(logMessageMock).toHaveBeenCalledWith("No rows to process");
-    expect(getUnprocessedCompaniesMock).toHaveBeenCalledWith(5);
+    expect(getUnprocessedCompaniesMock).toHaveBeenCalledWith(30);
     expect(processNifWithSicaeMock).not.toHaveBeenCalled();
     expect(processNifWithNifPtMock).not.toHaveBeenCalled();
     expect(deleteBatchMock).not.toHaveBeenCalled();
