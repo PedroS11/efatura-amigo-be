@@ -21,6 +21,8 @@ export const handler = async (): Promise<void> => {
     return;
   }
 
+  logMessage("rows", rows);
+
   let { unprocessedSicaeRows, unprocessedNifPtRows } = rows.reduce(
     (acum, row) => {
       if (row.sicaeRetryCount <= MAX_RETRIES) {
